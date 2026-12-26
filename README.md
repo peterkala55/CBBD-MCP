@@ -73,6 +73,36 @@ When `start_date`, `end_date`, or `window` is omitted, profile/matrix/preview to
 
 Play-style tags on `get_player_profile` are shot-zone heuristics, not Synergy.
 
+## cbbdata / Barttorvik tools
+
+These tools call Andrew Weatherman's [cbbdata](https://cbbdata.aweatherman.com/) API (`https://www.cbbdata.com/api/...`) and, where the R package itself scrapes Barttorvik, the matching public Barttorvik files. They do **not** use `CBBD_API_KEY` and do not count against the CBBD call budget. Year defaults to `2027`.
+
+Auth follows the R package: send the API key as the `key` query parameter. If `CBBDATA_API_KEY` is unset, the server logs in with `CBBDATA_USERNAME` + `CBBDATA_PASSWORD` via `POST https://www.cbbdata.com/api/auth/login` and caches the returned key in memory. The R-package aliases `CBD_API_KEY`, `CBD_USER`, and `CBD_PW` are also accepted.
+
+If cbbdata credentials are missing, API-only tools return an error that names the env vars and the free registration site. Current T-Rank ratings, unfiltered four factors, game/season predictions, and current NET can still fall back to public Barttorvik/NCAA files.
+
+| Tool | Source | What it returns |
+| --- | --- | --- |
+| `torvik_ratings(year=2027, team, conf, limit)` | `GET /api/torvik/ratings` | Year-end / current T-Rank ratings |
+| `torvik_ratings_archive(year=2027, team, conf, date, limit=500)` | `GET /api/torvik/ratings/archive` | Day-by-day T-Rank archive |
+| `torvik_team_factors(year=2027, venue, game_type, quad, top, start, end, no_bias, team, conf)` | cbbdata factors / Barttorvik | Team four-factor splits with filters |
+| `torvik_conference_factors(year=2027, venue, game_type, quad, top, start, end, conf)` | Barttorvik conference CSV | Conference four-factor splits |
+| `torvik_game_prediction(team, opp, date, location=H, year=2027)` | `GET /api/torvik/game/prediction` | Single-game T-Rank prediction |
+| `torvik_season_prediction(team, year=2027, date, include_postseason=false)` | `GET /api/torvik/season/prediction` | Season schedule win predictions |
+| `torvik_season_simulation(team, year=2027, date, simulations=10000, include_postseason=false)` | `GET /api/torvik/season/simulation` | Monte Carlo season simulation |
+| `cbbdata_net_rankings(year=2027, team, conf, date, limit)` | `GET /api/rankings/net` | Current / historical NET rankings |
+| `torvik_current_resume(year=2027, team, conf, limit)` | ratings + NET | Current resume card |
+| `torvik_resume_database(n=500, min_year=2008, max_year=2027, min_net, max_net, conf_group)` | Barttorvik resume database | Selection Sunday resumes |
+| `torvik_committee_sheet(year=2027)` | Barttorvik teamsheets | NCAA committee sheets |
+| `torvik_similar_resumes(team, year=2027, conf_limit, at_large_only, current_resume)` | Barttorvik resume compare | Similar historical resumes |
+| `torvik_player_game_logs(year=2027, team, player, limit=500)` | `GET /api/torvik/player/game` | Player game logs (`team` or `player` required) |
+| `torvik_player_season_stats(year=2027, team, player, conf, limit=500)` | `GET /api/torvik/player/season` | Player season averages |
+| `torvik_player_splits(year=2027, split=game_result, team, player, conf, limit=500)` | `GET /api/torvik/player/splits` | Player splits (`location`, `game_type`, `month`, `game_result`) |
+| `kenpom_ratings(year=2027, team, conf, limit)` | `GET /api/kenpom/ratings` | KenPom ratings (cbbdata account; KenPom auth if `KENPOM_PASSWORD` is set) |
+| `kenpom_ratings_archive(year=2027, team, conf, date, limit=500)` | `GET /api/kenpom/ratings/archive` | KenPom day-by-day archive; requires paid KenPom authorization |
+
+KenPom archive access uses `POST /api/auth/access/kenpom` with the cbbdata API key and the KenPom password. The cbbdata account email must match the KenPom email.
+
 ## SQLite cache and call budget
 
 - `MATCHUP_DB_PATH` sets the SQLite file. If unset, the server uses `/data/matchup_cache.db` when `/data` exists and is writable, otherwise `/app/cache/matchup_cache.db`, then a local `cache/` directory, then `/tmp/matchup_cache.db`.
@@ -84,7 +114,11 @@ Play-style tags on `get_player_profile` are shot-zone heuristics, not Synergy.
 
 - `CBBD_API_KEY` — Bearer token for `https://api.collegebasketballdata.com`. Also forwarded to `cbb-mcp-server` as `CBB_DATA_API_KEY`.
 - `CBB_DATA_API_KEY` — optional override used only by the Node analytics child. If unset, `CBBD_API_KEY` is used.
-- `MATCHUP_DB_PATH` — optional SQLite path for the matchup/PBP cache.
+- `CBBDATA_API_KEY` — optional cbbdata API key. Independent of `CBBD_API_KEY`.
+- `CBBDATA_USERNAME` / `CBBDATA_PASSWORD` — cbbdata login used when `CBBDATA_API_KEY` is unset. Register at `https://cbbdata.aweatherman.com/`.
+- `CBD_API_KEY` / `CBD_USER` / `CBD_PW` — optional aliases matching the cbbdata R package.
+- `KENPOM_PASSWORD` — KenPom account password for KenPom archive authorization. Optional `KENPOM_EMAIL` is documented only; cbbdata matches the cbbdata account email to KenPom.
+- `MATCHUP_DB_PATH` — optional SQLite path for the matchup/PBP cache and cbbdata snapshots.
 - `PORT` — listen port (Railway sets this automatically)
 
 ## Run locally
@@ -105,9 +139,9 @@ The root `Dockerfile` starts from `python:3.12-slim`, copies Node.js 22 and npm 
 
 ```bash
 docker build -t cbbd-mcp .
-docker run -e PORT=8080 -e CBBD_API_KEY -p 8080:8080 cbbd-mcp
+docker run -e PORT=8080 -e CBBD_API_KEY -e CBBDATA_API_KEY -e CBBDATA_USERNAME -e CBBDATA_PASSWORD -p 8080:8080 cbbd-mcp
 ```
 
 ## Railway
 
-`railway.json` sets the builder to `DOCKERFILE` and `dockerfilePath` to `Dockerfile`. The image installs Python dependencies and `cbb-mcp-server`, then listens on `0.0.0.0:$PORT`. Keep `CBBD_API_KEY` set on the service; the analytics bridge maps it for the Node child.
+`railway.json` sets the builder to `DOCKERFILE` and `dockerfilePath` to `Dockerfile`. The image installs Python dependencies and `cbb-mcp-server`, then listens on `0.0.0.0:$PORT`. Keep `CBBD_API_KEY` set on the service; the analytics bridge maps it for the Node child. Add `CBBDATA_API_KEY` or `CBBDATA_USERNAME` + `CBBDATA_PASSWORD` to enable the cbbdata API tools. Add `KENPOM_PASSWORD` only if you have a paid KenPom account whose email matches the cbbdata account.
