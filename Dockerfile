@@ -33,6 +33,8 @@ RUN npm ci --omit=dev \
 
 COPY . .
 
+RUN mkdir -p /app/cache
+
 EXPOSE 8000
 
 CMD ["python", "server.py"]

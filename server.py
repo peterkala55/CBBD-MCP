@@ -10,6 +10,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from cbb_bridge import bridge, call_analytics_tool
+from matchup_pipeline import PipelineError, dumps, get_service
 
 
 @asynccontextmanager
@@ -548,6 +549,199 @@ async def get_shot_chart(
         "get_shot_chart",
         {"season": season, "team": team, "player": player},
     )
+
+
+def _pipeline_error(exc: Exception) -> str:
+    text = str(exc)
+    return text if text.startswith("Error:") else f"Error: {text}"
+
+
+@mcp.tool()
+async def get_team_matchup_profile(
+    team: str,
+    season: int = DEFAULT_SEASON,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    window: str | None = None,
+) -> str:
+    """Return a team's offense and defense matchup card from cached PBP.
+
+    Incrementally syncs only that team's unprocessed completed games.
+    Optional start_date/end_date (YYYY-MM-DD) or window ("last 14 days",
+    "7d") add a range block computed from cached per-game rows with no
+    extra PBP calls. Season defaults to 2027.
+    """
+    try:
+        payload = await get_service().team_matchup_profile(
+            team=team,
+            season=season,
+            start_date=start_date,
+            end_date=end_date,
+            window=window,
+        )
+        return dumps(payload)
+    except PipelineError as exc:
+        return _pipeline_error(exc)
+    except Exception as exc:  # noqa: BLE001
+        return _pipeline_error(exc)
+
+
+@mcp.tool()
+async def get_matchup_matrix(
+    offense_team: str,
+    defense_team: str,
+    season: int = DEFAULT_SEASON,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    window: str | None = None,
+) -> str:
+    """Compare offense_team offense against defense_team defense.
+
+    Syncs both teams incrementally, then returns four-factor and shot-zone
+    edges. Optional date windows add season and range blocks from SQLite.
+    """
+    try:
+        payload = await get_service().matchup_matrix(
+            offense_team=offense_team,
+            defense_team=defense_team,
+            season=season,
+            start_date=start_date,
+            end_date=end_date,
+            window=window,
+        )
+        return dumps(payload)
+    except PipelineError as exc:
+        return _pipeline_error(exc)
+    except Exception as exc:  # noqa: BLE001
+        return _pipeline_error(exc)
+
+
+@mcp.tool()
+async def get_player_profile(
+    player_id: str,
+    season: int = DEFAULT_SEASON,
+    team: str | None = None,
+) -> str:
+    """Return a player's shot profile, heuristic style tags, and on/off splits.
+
+    player_id may be a numeric CBBD athlete id or a player name. If team is
+    provided, that team's unprocessed games are synced first. Season defaults
+    to 2027. Play-style tags are shot-zone heuristics, not Synergy.
+    """
+    try:
+        payload = await get_service().player_profile(
+            player_id=player_id,
+            season=season,
+            team=team,
+        )
+        return dumps(payload)
+    except PipelineError as exc:
+        return _pipeline_error(exc)
+    except Exception as exc:  # noqa: BLE001
+        return _pipeline_error(exc)
+
+
+@mcp.tool()
+async def sync_matchup_cache(
+    season: int = DEFAULT_SEASON,
+    team: str | None = None,
+    max_games: int = 100,
+) -> str:
+    """Fetch and cache unprocessed completed-game PBP for a team or season.
+
+    Already-processed game IDs are skipped. max_games caps new PBP calls so a
+    single request cannot burn the monthly CBBD budget. Season defaults to 2027.
+    """
+    try:
+        payload = await get_service().sync(
+            season=season,
+            team=team,
+            max_games=max_games,
+        )
+        return dumps(payload)
+    except PipelineError as exc:
+        return _pipeline_error(exc)
+    except Exception as exc:  # noqa: BLE001
+        return _pipeline_error(exc)
+
+
+@mcp.tool()
+async def get_team_rankings(
+    stat: str,
+    season: int = DEFAULT_SEASON,
+    limit: int | None = None,
+    order: str | None = None,
+) -> str:
+    """Rank Division I teams for a season stat from cached CBBD snapshots.
+
+    Supported stats include adjusted_offense, adjusted_defense, adjusted_net,
+    srs, elo, effective_fg, turnover_rate, offensive_rebound_rate,
+    free_throw_rate, pace, at_rim_rate, three_pt_share, two_pt_pct, and
+    three_pt_pct. Invalid stats return the supported list. This tool is
+    distinct from team_rankings, which returns AP/Coaches poll rankings.
+    """
+    try:
+        payload = await get_service().team_rankings(
+            stat=stat,
+            season=season,
+            limit=limit,
+            order=order,
+        )
+        return dumps(payload)
+    except PipelineError as exc:
+        return _pipeline_error(exc)
+    except Exception as exc:  # noqa: BLE001
+        return _pipeline_error(exc)
+
+
+@mcp.tool()
+async def get_game_preview(
+    team_a: str,
+    team_b: str,
+    season: int = DEFAULT_SEASON,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    window: str | None = None,
+) -> str:
+    """Return a two-way preview: both offenses versus the other team's defense.
+
+    Includes headline season ratings, records, shot-zone splits, and matchup
+    edges. Optional date windows add season and range blocks from SQLite.
+    """
+    try:
+        payload = await get_service().game_preview(
+            team_a=team_a,
+            team_b=team_b,
+            season=season,
+            start_date=start_date,
+            end_date=end_date,
+            window=window,
+        )
+        return dumps(payload)
+    except PipelineError as exc:
+        return _pipeline_error(exc)
+    except Exception as exc:  # noqa: BLE001
+        return _pipeline_error(exc)
+
+
+@mcp.tool()
+async def get_schedule(
+    date: str,
+    season: int = DEFAULT_SEASON,
+) -> str:
+    """Return one day's slate with records and cached headline ratings.
+
+    date must be YYYY-MM-DD. Games come from GET /games using an expanded
+    startDateRange/endDateRange, then filtered to the America/New_York
+    calendar date. Records and ratings are loaded from SQLite snapshots.
+    """
+    try:
+        payload = await get_service().schedule(date_str=date, season=season)
+        return dumps(payload)
+    except PipelineError as exc:
+        return _pipeline_error(exc)
+    except Exception as exc:  # noqa: BLE001
+        return _pipeline_error(exc)
 
 
 def run() -> None:
