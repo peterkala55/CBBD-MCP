@@ -1,4 +1,6 @@
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -7,7 +9,19 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-mcp = MCPServer("CBBD")
+from cbb_bridge import bridge, call_analytics_tool
+
+
+@asynccontextmanager
+async def app_lifespan(_server: MCPServer) -> AsyncIterator[None]:
+    """Keep the Node analytics child alive for the HTTP server process."""
+    try:
+        yield None
+    finally:
+        await bridge.close()
+
+
+mcp = MCPServer("CBBD", lifespan=app_lifespan)
 
 BASE = "https://api.collegebasketballdata.com"
 DEFAULT_SEASON = 2027
@@ -429,6 +443,111 @@ async def teams_directory(season: int = DEFAULT_SEASON) -> str:
     team_season_overview.
     """
     return await cbbd_get("/teams/directory", {"season": season})
+
+
+@mcp.tool()
+async def get_team_play_style(team: str, season: int = DEFAULT_SEASON) -> str:
+    """Classify a team's shot profile into heuristic style tags.
+
+    Bridged from cbb-mcp-server. Requires team. Season defaults to 2027.
+    Returns rim/mid-range/three-point/free-throw frequency and efficiency
+    plus style tags when a zone is at least 30% of attempts.
+
+    Play-style tags such as Perimeter Sniper, Rim Attacker, Mid-Range Shooter,
+    and Gets to the Line are derived from shot-zone mix heuristics, not real
+    play-type tagging like Synergy.
+    """
+    return await call_analytics_tool(
+        "get_team_play_style",
+        {"team": team, "season": season},
+    )
+
+
+@mcp.tool()
+async def get_player_play_style(
+    player: str | int,
+    team: str,
+    season: int = DEFAULT_SEASON,
+) -> str:
+    """Classify a player's shot profile into heuristic style tags.
+
+    Bridged from cbb-mcp-server. Requires player (name or CBD player/athlete
+    ID) and team. Season defaults to 2027.
+
+    Play-style tags such as Perimeter Sniper, Rim Attacker, Mid-Range Shooter,
+    and Gets to the Line are derived from shot-zone mix heuristics, not real
+    play-type tagging like Synergy.
+    """
+    return await call_analytics_tool(
+        "get_player_play_style",
+        {"player": player, "team": team, "season": season},
+    )
+
+
+@mcp.tool()
+async def get_player_on_off(
+    team: str,
+    player: str | int,
+    season: int = DEFAULT_SEASON,
+    seasonType: str | None = None,
+) -> str:
+    """Get a player's on/off rating splits from cbb-mcp-server.
+
+    Reconstructs team offensive/defensive/net rating and four factors with
+    the player on the court vs. off it from play-by-play stints. Requires
+    team and player (name or CBD player/athlete ID). Season defaults to 2027.
+    seasonType: regular, postseason, or preseason.
+    """
+    return await call_analytics_tool(
+        "get_player_on_off",
+        {
+            "team": team,
+            "player": player,
+            "season": season,
+            "seasonType": seasonType,
+        },
+    )
+
+
+@mcp.tool()
+async def get_player_rapm(
+    season: int = DEFAULT_SEASON,
+    team: str | None = None,
+    conference: str | None = None,
+) -> str:
+    """Get Regularized Adjusted Plus-Minus for players from cbb-mcp-server.
+
+    Requires exactly one of team or conference. Season defaults to 2027.
+    This is approximate and can take several minutes on a cold cache because
+    cbb-mcp-server fetches play-by-play one request at a time.
+    """
+    if bool(team) == bool(conference):
+        return "Error: provide exactly one of team or conference for get_player_rapm"
+    return await call_analytics_tool(
+        "get_player_rapm",
+        {"season": season, "team": team, "conference": conference},
+    )
+
+
+@mcp.tool()
+async def get_shot_chart(
+    season: int = DEFAULT_SEASON,
+    team: str | None = None,
+    player: str | int | None = None,
+) -> str:
+    """Get hex-binned shot frequency and efficiency from cbb-mcp-server.
+
+    Requires exactly one of team or player (name or CBD player/athlete ID).
+    Season defaults to 2027. Returns structured bin data compared with the
+    D1 average, not an image. Player-only queries can take a while on a
+    cold cache because they scan season play-by-play.
+    """
+    if (team is None) == (player is None):
+        return "Error: provide exactly one of team or player for get_shot_chart"
+    return await call_analytics_tool(
+        "get_shot_chart",
+        {"season": season, "team": team, "player": player},
+    )
 
 
 def run() -> None:
