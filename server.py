@@ -10,6 +10,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from cbb_bridge import bridge, call_analytics_tool
+from cbbdata_tools import register_cbbdata_tools
 from matchup_pipeline import PipelineError, dumps, get_service
 
 
@@ -23,6 +24,7 @@ async def app_lifespan(_server: MCPServer) -> AsyncIterator[None]:
 
 
 mcp = MCPServer("CBBD", lifespan=app_lifespan)
+register_cbbdata_tools(mcp)
 
 BASE = "https://api.collegebasketballdata.com"
 DEFAULT_SEASON = 2027
