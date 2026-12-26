@@ -1,0 +1,11 @@
+{
+  "name": "cbbd-mcp",
+  "private": true,
+  "description": "Node dependency manifest for the CBBD MCP server. Installs cbb-mcp-server so play-style and other analytics tools can run beside the Python tools.",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "cbb-mcp-server": "0.2.1"
+  }
+}

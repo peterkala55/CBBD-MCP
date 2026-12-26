@@ -2,6 +2,8 @@
 
 Remote MCP server for College Basketball Data. It exposes team-level metric tools over Streamable HTTP at `/mcp`. Season defaults to `2027` (the 2026-27 season) unless noted.
 
+This server also installs the free npm package [`cbb-mcp-server`](https://www.npmjs.com/package/cbb-mcp-server) and re-exposes that package's distinct analytics tools on the same `/mcp` endpoint. The original 17 Python CBBD tools stay in place.
+
 API base URL: `https://api.collegebasketballdata.com`  
 OpenAPI spec: `https://api.collegebasketballdata.com/api-docs.json`
 
@@ -31,9 +33,28 @@ The CBBD API does not publish separate close-range or long-range routes. Shot-lo
 
 Query parameter names match the CBBD OpenAPI spec (`seasonType`, `startDateRange`, `pollType`, `teamId`, and so on).
 
+## cbb-mcp-server analytics tools
+
+`cbb-mcp-server` is a local stdio MCP server. This image starts that package as a Node child process and forwards the analytics tools below through the Python `/mcp` server. `CBBD_API_KEY` is mapped to `CBB_DATA_API_KEY`, which is the env var `cbb-mcp-server` actually reads. No extra Railway variable is required.
+
+The package also ships CBD passthrough tools (`get_games`, `get_teams`, `get_rankings`, and others). Those are **not** re-exported here, because the Python server already covers the team-level CBBD surface and the names would otherwise collide or duplicate.
+
+| Tool | What it returns |
+| --- | --- |
+| `get_team_play_style(team, season=2027)` | Team shot-zone mix and heuristic style tags |
+| `get_player_play_style(player, team, season=2027)` | Player shot-zone mix and heuristic style tags. `player` is a name or CBD player/athlete ID |
+| `get_player_on_off(team, player, season=2027, seasonType)` | On/off offensive, defensive, and net rating plus four factors |
+| `get_player_rapm(season=2027, team, conference)` | Approximate RAPM for a team or conference. Provide exactly one of `team` or `conference` |
+| `get_shot_chart(season=2027, team, player)` | Hex-binned shot frequency/efficiency vs. the D1 average. Provide exactly one of `team` or `player` |
+
+**Play-style tags are a heuristic, not Synergy.** `get_team_play_style` and `get_player_play_style` label teams and players as Perimeter Sniper, Rim Attacker, Mid-Range Shooter, or Gets to the Line when that shot zone is at least 30% of attempts. Those tags come from shot-zone mix (rim / mid-range / three-point / free throw). They are not real play-type tagging like Synergy. College Basketball Data does not tag possessions as Pick & Roll, Post-Up, Isolation, or similar actions.
+
+`get_player_rapm` and player-only `get_shot_chart` can take from several seconds to several minutes on a cold cache. `cbb-mcp-server` waits 2–7 seconds between CBD requests and caches responses in memory.
+
 ## Environment
 
-- `CBBD_API_KEY` — Bearer token for `https://api.collegebasketballdata.com`
+- `CBBD_API_KEY` — Bearer token for `https://api.collegebasketballdata.com`. Also forwarded to `cbb-mcp-server` as `CBB_DATA_API_KEY`.
+- `CBB_DATA_API_KEY` — optional override used only by the Node analytics child. If unset, `CBBD_API_KEY` is used.
 - `PORT` — listen port (Railway sets this automatically)
 
 ## Run locally
@@ -42,11 +63,21 @@ Query parameter names match the CBBD OpenAPI spec (`seasonType`, `startDateRange
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+npm install
 PORT=8080 python server.py
 ```
 
-The MCP endpoint is `http://127.0.0.1:8080/mcp`. Healthchecks can use `/health`.
+The MCP endpoint is `http://127.0.0.1:8080/mcp`. Healthchecks can use `/health`. Node.js 18+ is required for the analytics tools.
+
+## Docker
+
+The root `Dockerfile` starts from `python:3.12-slim`, copies Node.js 22 and npm from `node:22-bookworm-slim`, installs `requirements.txt`, then runs `npm ci --omit=dev` so `cbb-mcp-server` is present before `server.py` starts.
+
+```bash
+docker build -t cbbd-mcp .
+docker run -e PORT=8080 -e CBBD_API_KEY -p 8080:8080 cbbd-mcp
+```
 
 ## Railway
 
-`railway.json` sets the builder to `DOCKERFILE` and `dockerfilePath` to `Dockerfile`. The image installs `requirements.txt` into the same Python that runs `server.py`, then listens on `0.0.0.0:$PORT`.
+`railway.json` sets the builder to `DOCKERFILE` and `dockerfilePath` to `Dockerfile`. The image installs Python dependencies and `cbb-mcp-server`, then listens on `0.0.0.0:$PORT`. Keep `CBBD_API_KEY` set on the service; the analytics bridge maps it for the Node child.
