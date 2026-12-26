@@ -51,10 +51,40 @@ The package also ships CBD passthrough tools (`get_games`, `get_teams`, `get_ran
 
 `get_player_rapm` and player-only `get_shot_chart` can take from several seconds to several minutes on a cold cache. `cbb-mcp-server` waits 2–7 seconds between CBD requests and caches responses in memory.
 
+## Matchup pipeline tools
+
+These tools share one SQLite cache of processed play-by-play. A completed game is fetched once (`GET /plays/game/{gameId}`), classified into CBBD shot-zone buckets (`at_rim`, `two_point_jumper`, `three_point_jumper`, `free_throw`), and stored as per-game offense/defense and player rows. Later calls skip game IDs already in the cache.
+
+| Tool | What it returns |
+| --- | --- |
+| `get_team_matchup_profile(team, season=2027, start_date, end_date, window)` | Team offense and defense card: eFG%, turnover rate, offensive rebound rate, free-throw rate, pace, tracked shots, and shot-zone makes/attempts/pct/share/PPA |
+| `get_matchup_matrix(offense_team, defense_team, season=2027, start_date, end_date, window)` | Offense vs defense cross-comparison with four-factor and zone edges |
+| `get_game_preview(team_a, team_b, season=2027, start_date, end_date, window)` | Two-way preview: both offenses vs the other defense, plus season headline ratings and records |
+| `get_player_profile(player_id, season=2027, team)` | Player shot profile, heuristic style tags, and on/off splits from cached PBP. `player_id` may be a numeric id or name |
+| `sync_matchup_cache(season=2027, team, max_games=100)` | Explicit incremental PBP sync. Reports already cached vs newly processed vs remaining |
+| `get_team_rankings(stat, season=2027, limit, order)` | National D-I ranking for one stat. Distinct from `team_rankings`, which returns AP/Coaches poll rankings |
+| `get_schedule(date, season=2027)` | One day's slate (`YYYY-MM-DD`) with venue, status, records, and cached headline ratings |
+
+When `start_date`, `end_date`, or `window` is omitted, profile/matrix/preview tools return full-season cards under `season` and at the top level. When any of those arguments is set, the same tools return `season` and `range` side by side. The `range` block is computed only from cached per-game rows, so it costs zero extra PBP calls. `window` accepts phrases such as `last 7 days`, `last 14 days`, `last N days`, `7d`, and `14d`, resolved in `America/New_York`. Adjusted offense/defense/net, SRS, and Elo stay season-level.
+
+`get_team_rankings` caches season snapshots from `/ratings/adjusted`, `/ratings/srs`, `/ratings/elo`, `/stats/team/leaderboard`, and conference `/stats/team/shooting/season` pulls. That covers all D-I teams without fetching ~5,500 play-by-play games. Lower values rank first for `adjusted_defense` and `turnover_rate`; other supported stats default to higher-is-better. Invalid stats return the supported list.
+
+`get_schedule` calls `GET /games` with `startDateRange` and `endDateRange` (ISO 8601), then keeps games whose Eastern calendar date matches `date`. `/games` accepts those range params; a single UTC day would miss late Eastern tipoffs.
+
+Play-style tags on `get_player_profile` are shot-zone heuristics, not Synergy.
+
+## SQLite cache and call budget
+
+- `MATCHUP_DB_PATH` sets the SQLite file. If unset, the server uses `/data/matchup_cache.db` when `/data` exists and is writable, otherwise `/app/cache/matchup_cache.db`, then a local `cache/` directory, then `/tmp/matchup_cache.db`.
+- Team tools sync only that team's unprocessed completed games, with a default cap of 40 new PBP calls.
+- Season-wide `sync_matchup_cache` defaults to `max_games=100` so one MCP call cannot burn the Tier 3 monthly budget (~75,000 calls). A full season is about 5,500 games, so refresh in batches.
+- Ranking and schedule headline ratings reuse cached snapshots (refreshed after 6 hours) instead of recomputing from raw PBP.
+
 ## Environment
 
 - `CBBD_API_KEY` — Bearer token for `https://api.collegebasketballdata.com`. Also forwarded to `cbb-mcp-server` as `CBB_DATA_API_KEY`.
 - `CBB_DATA_API_KEY` — optional override used only by the Node analytics child. If unset, `CBBD_API_KEY` is used.
+- `MATCHUP_DB_PATH` — optional SQLite path for the matchup/PBP cache.
 - `PORT` — listen port (Railway sets this automatically)
 
 ## Run locally
