@@ -23,4 +23,4 @@ The MCP endpoint is `http://127.0.0.1:8080/mcp`. Healthchecks can use `/health`.
 
 ## Railway
 
-Railway builds the root `Dockerfile` when that file is present. The image installs `requirements.txt` into the same Python that runs `server.py`, then listens on `0.0.0.0:$PORT`.
+`railway.json` sets the builder to `DOCKERFILE` and `dockerfilePath` to `Dockerfile`. The image installs `requirements.txt` into the same Python that runs `server.py`, then listens on `0.0.0.0:$PORT`.
